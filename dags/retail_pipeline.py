@@ -96,8 +96,37 @@ def retail_pipeline():
         finally:
             con.close()
 
+    @task
+    def export_monthly_revenue() -> None:
+        import csv
+        from tempfile import TemporaryDirectory
+
+        import duckdb
+
+        output_path = LAB_HOME / "data" / "export" / "monthly_revenue.csv"
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+
+        with duckdb.connect(str(DB_PATH), read_only=True) as con:
+            result = con.execute("""
+                SELECT ym, category, product_name, units_sold, revenue
+                FROM dw.mart_monthly_revenue
+                ORDER BY ym, category, product_name
+            """)
+            headers = [column[0] for column in result.description]
+            rows = result.fetchall()
+
+        with TemporaryDirectory(dir=output_path.parent) as temp_dir:
+            temp_path = Path(temp_dir) / output_path.name
+            with temp_path.open("w", encoding="utf-8", newline="") as csv_file:
+                writer = csv.writer(csv_file)
+                writer.writerow(headers)
+                writer.writerows(rows)
+            temp_path.replace(output_path)
+
+        print(f"Exported {len(rows)} rows to {output_path}")
+
     loaded = extract_load(check_source_files())
-    loaded >> dbt_run >> dbt_test >> report()
+    loaded >> dbt_run >> dbt_test >> report() >> export_monthly_revenue()
 
 
 retail_pipeline()
